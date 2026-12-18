@@ -2,13 +2,15 @@ services:
   plex-poster-fixer:
     build: .
     container_name: plex-poster-fixer
+    ports:
+      - "8484:8484"
+    volumes:
+      - ./config:/config          # saved settings (includes your Plex token)
     environment:
-      - PLEX_URL=http://192.168.1.10:32400   # or remove and set PLEX_SERVER instead
-      - PLEX_TOKEN=your-plex-token
+      # Optional: protect the web UI with a password (any username works)
+      # - UI_PASSWORD=change-me
+      # Optional: pre-fill the settings form. You can also just enter these in the UI.
+      # - PLEX_URL=http://192.168.1.10:32400
+      # - PLEX_TOKEN=your-plex-token
       # - PLEX_SERVER=My Plex Server
-      # - LIBRARIES=Movies,TV Shows
-      # - ARTWORK=poster,art
-      # - LEVELS=movie,show,season,episode
-      # - DRY_RUN=true
-      # - DELAY=0.1
-    restart: "no"
+    restart: unless-stopped

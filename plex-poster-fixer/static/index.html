@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plex Poster Fixer</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2026; --panel2: #252931; --line: #30353f;
+    --text: #e6e8eb; --muted: #9aa1ad; --accent: #e5a00d; --accent-ink: #1a1300;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149; --info: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .server { color: var(--muted); }
+  .pill { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+          font-weight: 600; text-transform: uppercase; letter-spacing: .04em; background: var(--panel2); color: var(--muted); }
+  .pill.running, .pill.loading, .pill.connecting { background: #13233a; color: var(--info); }
+  .pill.stopping { background: #2d2410; color: var(--warn); }
+  .pill.done { background: #12291a; color: var(--ok); }
+  .pill.error { background: #3a1517; color: var(--bad); }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .card + .card { margin-top: 20px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 14px; font-weight: 600; }
+  label.field { display: block; margin-bottom: 12px; }
+  label.field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input[type=text], input[type=password], input[type=number], select {
+    width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > input, .row > select { flex: 1; }
+  .or { text-align: center; color: var(--muted); font-size: 12px; margin: 4px 0 12px; }
+  button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2);
+           color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.danger { background: #3a1517; color: var(--bad); border-color: #5c2125; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; }
+  .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .libs { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; max-height: 220px; overflow: auto; }
+  .libs label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg); border-radius: 6px; cursor: pointer; }
+  .libs .meta { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .hint { color: var(--muted); font-size: 12px; margin: -6px 0 12px; }
+  .msg { font-size: 13px; margin-top: 10px; min-height: 1em; }
+  .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .actions .primary { flex: 1; }
+
+  .now { display: flex; gap: 18px; align-items: flex-start; }
+  .poster { width: 120px; height: 180px; flex: none; border-radius: 6px; background: var(--panel2) center/cover no-repeat;
+            border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; }
+  .now .info { flex: 1; min-width: 0; }
+  .now .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .now .title { font-size: 20px; font-weight: 600; margin: 4px 0 6px; overflow-wrap: anywhere; }
+  .now .sub { color: var(--muted); }
+  .bar { height: 10px; background: var(--bg); border-radius: 999px; overflow: hidden; margin: 18px 0 8px; border: 1px solid var(--line); }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+  .progress-line { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
+  .stat { background: var(--bg); border-radius: 8px; padding: 10px 12px; }
+  .stat .n { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat.ok .n { color: var(--ok); } .stat.bad .n { color: var(--bad); } .stat.warn .n { color: var(--warn); }
+  .banner { padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; display: none; }
+  .banner.show { display: block; }
+  .banner.error { background: #3a1517; color: #ffb3ae; }
+  .banner.dry { background: #2d2410; color: #f0cf7c; }
+
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+  .tabs button { background: transparent; border-color: transparent; color: var(--muted); }
+  .tabs button.active { background: var(--panel2); color: var(--text); border-color: var(--line); }
+  .tabs .count { background: var(--bg); border-radius: 999px; padding: 0 7px; margin-left: 4px; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 500; }
+  td.name { overflow-wrap: anywhere; }
+  .scroll { max-height: 420px; overflow: auto; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; background: var(--panel2); color: var(--muted); }
+  .st-reselected, .st-reapplied { color: var(--ok); }
+  .st-would-reselect, .st-would-reapply { color: var(--warn); }
+  .st-failed { color: var(--bad); }
+  .st-none-available { color: var(--muted); }
+  .log { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg);
+         border-radius: 6px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .log .WARNING { color: var(--warn); } .log .ERROR { color: var(--bad); }
+  .empty { color: var(--muted); padding: 16px 8px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Plex Poster Fixer</h1>
+  <span class="server" id="hdr-server"></span>
+  <span class="pill" id="pill">idle</span>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>Plex connection</h2>
+      <label class="field"><span>Plex token</span>
+        <input type="password" id="token" autocomplete="off" placeholder="Paste your X-Plex-Token">
+      </label>
+      <label class="field"><span>Plex URL</span>
+        <input type="text" id="url" placeholder="http://192.168.1.10:32400">
+      </label>
+      <div class="or">or pick a server from your plex.tv account</div>
+      <label class="field"><span>Server</span>
+        <div class="row">
+          <select id="server"><option value="">(use the URL above)</option></select>
+          <button id="btn-servers" type="button">Find servers</button>
+        </div>
+      </label>
+      <div class="msg" id="conn-msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>What to fix</h2>
+      <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+        <span style="color: var(--muted); font-size: 12px;">Libraries</span>
+        <button id="btn-libs" type="button">Load libraries</button>
+      </div>
+      <div class="libs" id="libs"><div class="empty">Load libraries to choose. None ticked = all movie &amp; TV libraries.</div></div>
+
+      <div style="color: var(--muted); font-size: 12px; margin-bottom: 6px;">Artwork</div>
+      <div class="checks">
+        <label><input type="checkbox" name="artwork" value="poster"> Posters</label>
+        <label><input type="checkbox" name="artwork" value="art"> Backgrounds</label>
+      </div>
+      <div style="color: var(--muted); font-size: 12px; margin-bottom: 6px;">Items</div>
+      <div class="checks">
+        <label><input type="checkbox" name="levels" value="movie"> Movies</label>
+        <label><input type="checkbox" name="levels" value="show"> Shows</label>
+        <label><input type="checkbox" name="levels" value="season"> Seasons</label>
+        <label><input type="checkbox" name="levels" value="episode"> Episodes</label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="dry_run"> Dry run (change nothing, just report)</label>
+      </div>
+      <label class="field"><span>Delay between Plex calls (seconds)</span>
+        <input type="number" id="delay" min="0" max="10" step="0.05">
+      </label>
+
+      <div class="actions">
+        <button id="btn-save" type="button">Save settings</button>
+        <button id="btn-start" type="button" class="primary">Start fixing</button>
+        <button id="btn-stop" type="button" class="danger" disabled>Stop</button>
+      </div>
+      <div class="msg" id="run-msg"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>Progress</h2>
+      <div class="banner error" id="err-banner"></div>
+      <div class="banner dry" id="dry-banner">Dry run: nothing is being changed in Plex.</div>
+      <div class="now">
+        <div class="poster" id="poster">No item</div>
+        <div class="info">
+          <div class="label" id="now-label">Not running</div>
+          <div class="title" id="now-title">—</div>
+          <div class="sub" id="now-sub">Enter your Plex details and press Start.</div>
+        </div>
+      </div>
+      <div class="bar"><div id="bar"></div></div>
+      <div class="progress-line">
+        <span id="prog-count">0 / 0</span>
+        <span id="prog-eta"></span>
+      </div>
+      <div class="stats">
+        <div class="stat ok"><div class="n" id="s-ok">0</div><div class="k">Fixed</div></div>
+        <div class="stat warn"><div class="n" id="s-skip">0</div><div class="k">No artwork</div></div>
+        <div class="stat bad"><div class="n" id="s-fail">0</div><div class="k">Failed</div></div>
+        <div class="stat"><div class="n" id="s-rate">–</div><div class="k">Items / min</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button type="button" data-tab="activity" class="active">Activity</button>
+        <button type="button" data-tab="failures">Failures <span class="count" id="fail-count">0</span></button>
+        <button type="button" data-tab="plan">Libraries</button>
+        <button type="button" data-tab="log">Log</button>
+      </div>
+      <div class="scroll" data-panel="activity">
+        <table><thead><tr><th>Item</th><th>Type</th><th>Artwork</th><th>Result</th></tr></thead>
+          <tbody id="activity"></tbody></table>
+      </div>
+      <div class="scroll" data-panel="failures" hidden>
+        <table><thead><tr><th>Item</th><th>Artwork</th><th>Error</th></tr></thead>
+          <tbody id="failures"></tbody></table>
+      </div>
+      <div class="scroll" data-panel="plan" hidden>
+        <table><thead><tr><th>Library</th><th>Type</th><th>Items</th></tr></thead>
+          <tbody id="plan"></tbody></table>
+      </div>
+      <div class="scroll log" data-panel="log" id="log" hidden></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RESULT_TEXT = {
+  "reselected": "Fixed", "reapplied": "Re-applied", "would-reselect": "Would fix",
+  "would-reapply": "Would re-apply", "none-available": "No artwork", "failed": "Failed",
+};
+const LEVEL_TEXT = { movie: "Movie", show: "Show", season: "Season", episode: "Episode" };
+const KIND_TEXT = { poster: "Poster", art: "Background" };
+const ACTIVE = ["connecting", "loading", "running", "stopping"];
+
+let savedLibraries = [];
+let logSince = 0;
+let lastThumbKey = null;
+let pollTimer = null;
+let rateSamples = [];
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(path, opts);
+  let data = {};
+  try { data = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function msg(id, text, kind) {
+  const m = $(id);
+  m.textContent = text || "";
+  m.className = "msg" + (kind ? " " + kind : "");
+}
+
+function checked(name) {
+  return [...document.querySelectorAll(`input[name=${name}]:checked`)].map((i) => i.value);
+}
+
+function formSettings() {
+  const libBoxes = [...document.querySelectorAll("input[name=lib]")];
+  return {
+    token: $("token").value.trim(),
+    url: $("url").value.trim(),
+    server: $("server").value,
+    libraries: libBoxes.length ? libBoxes.filter((b) => b.checked).map((b) => b.value) : savedLibraries,
+    artwork: checked("artwork"),
+    levels: checked("levels"),
+    dry_run: $("dry_run").checked,
+    delay: parseFloat($("delay").value || "0.1"),
+  };
+}
+
+function applySettings(s) {
+  $("url").value = s.url || "";
+  $("token").value = "";
+  $("token").placeholder = s.token_set ? `Saved (${s.token_hint || "hidden"}) — leave empty to keep` : "Paste your X-Plex-Token";
+  if (s.server) setServerOptions([{ name: s.server }], s.server, true);
+  savedLibraries = s.libraries || [];
+  document.querySelectorAll("input[name=artwork]").forEach((b) => (b.checked = s.artwork.includes(b.value)));
+  document.querySelectorAll("input[name=levels]").forEach((b) => (b.checked = s.levels.includes(b.value)));
+  $("dry_run").checked = !!s.dry_run;
+  $("delay").value = s.delay;
+  if (savedLibraries.length) {
+    const box = $("libs");
+    box.replaceChildren(el("div", "Selected: " + savedLibraries.join(", ") + " — press Load libraries to change.", "empty"));
+  }
+}
+
+function setServerOptions(servers, selected, keepExisting) {
+  const sel = $("server");
+  if (!keepExisting) sel.replaceChildren(new Option("(use the URL above)", ""));
+  for (const s of servers) {
+    if ([...sel.options].some((o) => o.value === s.name)) continue;
+    sel.add(new Option(s.name + (s.owned === false ? " (shared)" : ""), s.name));
+  }
+  sel.value = selected || "";
+}
+
+$("btn-servers").onclick = async () => {
+  msg("conn-msg", "Looking up servers…");
+  try {
+    const { servers } = await api("/api/servers", formSettings());
+    setServerOptions(servers, servers.length === 1 ? servers[0].name : $("server").value);
+    msg("conn-msg", servers.length ? `Found ${servers.length} server(s). Choose one, or keep using the URL.` : "No servers found on this account.", servers.length ? "ok" : "err");
+  } catch (e) { msg("conn-msg", e.message, "err"); }
+};
+
+$("btn-libs").onclick = async () => {
+  msg("conn-msg", "Connecting…");
+  try {
+    const data = await api("/api/libraries", formSettings());
+    msg("conn-msg", `Connected to ${data.server} (Plex ${data.version}).`, "ok");
+    const box = $("libs");
+    box.replaceChildren();
+    if (!data.libraries.length) box.append(el("div", "No movie or TV libraries found.", "empty"));
+    for (const lib of data.libraries) {
+      const lab = el("label");
+      const cb = el("input");
+      cb.type = "checkbox"; cb.name = "lib"; cb.value = lib.title;
+      cb.checked = savedLibraries.length === 0 || savedLibraries.includes(lib.title);
+      lab.append(cb, el("span", lib.title), el("span", `${lib.type === "movie" ? "Movies" : "TV"} · ${lib.count ?? "?"}`, "meta"));
+      box.append(lab);
+    }
+  } catch (e) { msg("conn-msg", e.message, "err"); }
+};
+
+$("btn-save").onclick = async () => {
+  try {
+    const s = await api("/api/settings", formSettings());
+    applySettings(s);
+    msg("run-msg", "Settings saved.", "ok");
+  } catch (e) { msg("run-msg", e.message, "err"); }
+};
+
+$("btn-start").onclick = async () => {
+  const s = formSettings();
+  if (!s.dry_run && !confirm("Start fixing artwork on your Plex server now?\n\nTip: tick “Dry run” first to see what would happen.")) return;
+  try {
+    await api("/api/start", s);
+    msg("run-msg", "");
+    $("token").value = "";
+    rateSamples = [];
+    $("log").replaceChildren(); logSince = 0;
+    poll();
+  } catch (e) { msg("run-msg", e.message, "err"); }
+};
+
+$("btn-stop").onclick = async () => {
+  try { await api("/api/stop", {}); poll(); } catch (e) { msg("run-msg", e.message, "err"); }
+};
+
+document.querySelectorAll(".tabs button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== b.dataset.tab));
+  };
+});
+
+function fmtDuration(sec) {
+  if (!isFinite(sec) || sec < 0) return "";
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
+}
+
+function render(st) {
+  const active = ACTIVE.includes(st.status);
+  const pill = $("pill");
+  pill.textContent = st.status;
+  pill.className = "pill " + st.status;
+  $("hdr-server").textContent = st.server ? "· " + st.server : "";
+  $("btn-start").disabled = active;
+  $("btn-stop").disabled = !active || st.status === "stopping";
+
+  $("err-banner").textContent = st.error || "";
+  $("err-banner").classList.toggle("show", !!st.error);
+  $("dry-banner").classList.toggle("show", !!st.dry_run && st.status !== "idle");
+
+  // Current item
+  const cur = st.current;
+  if (cur && active) {
+    $("now-label").textContent = `Now fixing · ${LEVEL_TEXT[cur.level] || cur.level}`;
+    $("now-title").textContent = cur.name;
+    $("now-sub").textContent = `${cur.library} · item ${cur.index.toLocaleString()} of ${st.total.toLocaleString()}`;
+    if (cur.ratingKey !== lastThumbKey) {
+      lastThumbKey = cur.ratingKey;
+      const p = $("poster");
+      p.textContent = "";
+      p.style.backgroundImage = `url("/api/thumb/${encodeURIComponent(cur.ratingKey)}?t=${Date.now()}")`;
+    }
+  } else {
+    const labels = {
+      idle: ["Not running", "Enter your Plex details and press Start."],
+      connecting: ["Connecting", "Connecting to Plex…"],
+      loading: ["Loading", "Reading your libraries…"],
+      done: ["Finished", st.dry_run ? "Dry run complete — nothing was changed." : "All done."],
+      stopped: ["Stopped", "The run was stopped."],
+      error: ["Error", "See the message above."],
+      stopping: ["Stopping", "Finishing the current item…"],
+    }[st.status] || [st.status, ""];
+    $("now-label").textContent = labels[0];
+    $("now-title").textContent = st.status === "done" || st.status === "stopped"
+      ? `${st.processed.toLocaleString()} items processed` : "—";
+    $("now-sub").textContent = labels[1];
+    if (!active) { lastThumbKey = null; $("poster").style.backgroundImage = ""; $("poster").textContent = "No item"; }
+  }
+
+  // Progress
+  const done = st.status === "done" ? st.total : st.processed;
+  const pct = st.total ? (done / st.total) * 100 : 0;
+  $("bar").style.width = pct.toFixed(1) + "%";
+  $("prog-count").textContent = `${done.toLocaleString()} / ${st.total.toLocaleString()} items (${pct.toFixed(1)}%)`;
+  $("s-ok").textContent = st.ok.toLocaleString();
+  $("s-skip").textContent = st.skipped.toLocaleString();
+  $("s-fail").textContent = st.failed.toLocaleString();
+
+  const now = Date.now() / 1000;
+  if (st.status === "running") {
+    rateSamples.push([now, st.processed]);
+    rateSamples = rateSamples.filter(([t]) => now - t <= 60);
+  }
+  let rate = null;
+  if (rateSamples.length > 1) {
+    const [t0, n0] = rateSamples[0], [t1, n1] = rateSamples[rateSamples.length - 1];
+    if (t1 > t0) rate = (n1 - n0) / (t1 - t0);
+  }
+  $("s-rate").textContent = rate ? Math.round(rate * 60).toLocaleString() : "–";
+  if (st.status === "running" && rate) {
+    $("prog-eta").textContent = "About " + fmtDuration((st.total - st.processed) / rate) + " left";
+  } else if (st.started_at) {
+    const end = st.finished_at || now;
+    $("prog-eta").textContent = "Elapsed " + fmtDuration(end - st.started_at);
+  } else {
+    $("prog-eta").textContent = "";
+  }
+
+  // Activity
+  const act = $("activity");
+  act.replaceChildren();
+  if (!st.recent.length) {
+    const tr = el("tr"); const td = el("td", "Nothing yet.", "empty"); td.colSpan = 4; tr.append(td); act.append(tr);
+  }
+  for (const r of st.recent) {
+    const tr = el("tr");
+    const name = el("td", r.name, "name");
+    name.append(el("div", r.library, "tag"));
+    name.lastChild.style.marginLeft = "8px";
+    tr.append(name, el("td", LEVEL_TEXT[r.level] || r.level), el("td", KIND_TEXT[r.kind] || r.kind),
+              el("td", RESULT_TEXT[r.status] || r.status, "st-" + r.status));
+    if (r.error) tr.lastChild.title = r.error;
+    act.append(tr);
+  }
+
+  // Failures
+  $("fail-count").textContent = st.failures.length;
+  const fails = $("failures");
+  fails.replaceChildren();
+  if (!st.failures.length) {
+    const tr = el("tr"); const td = el("td", "No failures.", "empty"); td.colSpan = 3; tr.append(td); fails.append(tr);
+  }
+  for (const f of st.failures) {
+    const tr = el("tr");
+    tr.append(el("td", `${f.name} (${LEVEL_TEXT[f.level] || f.level}, ${f.library})`, "name"),
+              el("td", KIND_TEXT[f.kind] || f.kind), el("td", f.error || "", "st-failed"));
+    fails.append(tr);
+  }
+
+  // Plan
+  const plan = $("plan");
+  plan.replaceChildren();
+  if (!st.plan.length) {
+    const tr = el("tr"); const td = el("td", "Shown once a run starts.", "empty"); td.colSpan = 3; tr.append(td); plan.append(tr);
+  }
+  for (const p of st.plan) {
+    const tr = el("tr");
+    tr.append(el("td", p.library), el("td", (LEVEL_TEXT[p.level] || p.level) + "s"), el("td", p.count.toLocaleString()));
+    plan.append(tr);
+  }
+
+  // Log (append only new lines)
+  const logBox = $("log");
+  const atBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 30;
+  for (const line of st.log) {
+    logBox.append(el("div", line.text, line.level));
+    logSince = Math.max(logSince, line.seq);
+  }
+  while (logBox.childNodes.length > 500) logBox.firstChild.remove();
+  if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  let next = 5000;
+  try {
+    const st = await api("/api/status?log_since=" + logSince);
+    render(st);
+    if (ACTIVE.includes(st.status)) next = 1000;
+  } catch (e) {
+    $("pill").textContent = "offline";
+    $("pill").className = "pill error";
+  }
+  pollTimer = setTimeout(poll, next);
+}
+
+(async function init() {
+  try { applySettings(await api("/api/settings")); } catch (e) { msg("conn-msg", e.message, "err"); }
+  poll();
+})();
+</script>
+</body>
+</html>

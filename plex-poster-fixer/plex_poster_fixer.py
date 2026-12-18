@@ -30,7 +30,7 @@ import sys
 import time
 
 import requests
-from plexapi.exceptions import BadRequest, NotFound, Unauthorized
+from plexapi.exceptions import Unauthorized
 from plexapi.myplex import MyPlexAccount
 from plexapi.server import PlexServer
 
@@ -109,33 +109,41 @@ def choose_interactively(servers):
         print("Invalid choice, try again.")
 
 
-def connect(args):
-    if args.url:
-        log.info("Connecting to %s", args.url)
-        return PlexServer(args.url, args.token)
+def connect_server(token, url=None, server=None, interactive=False, timeout=None):
+    """Connect by direct URL, or by server name from the plex.tv account."""
+    if url:
+        log.info("Connecting to %s", url)
+        return PlexServer(url, token, timeout=timeout)
 
-    servers = account_servers(args.token)
+    servers = account_servers(token)
     if not servers:
-        raise SystemExit("No Plex servers found on this account.")
+        raise ValueError("No Plex servers found on this account.")
 
-    if args.server:
-        match = [s for s in servers if s.name.lower() == args.server.lower()]
+    if server:
+        match = [s for s in servers if s.name.lower() == server.lower()]
         if not match:
             names = ", ".join(s.name for s in servers)
-            raise SystemExit(f"Server '{args.server}' not found. Available: {names}")
+            raise ValueError(f"Server '{server}' not found. Available: {names}")
         resource = match[0]
     elif len(servers) == 1:
         resource = servers[0]
-    elif sys.stdin.isatty():
+    elif interactive:
         resource = choose_interactively(servers)
     else:
         names = "\n  ".join(s.name for s in servers)
-        raise SystemExit(
+        raise ValueError(
             "Several servers found; set PLEX_SERVER (or PLEX_URL), or run with -it to choose:\n  " + names
         )
 
     log.info("Connecting to server '%s' via plex.tv", resource.name)
-    return resource.connect()
+    return resource.connect(timeout=timeout)
+
+
+def connect(args):
+    try:
+        return connect_server(args.token, args.url, args.server, interactive=sys.stdin.isatty())
+    except ValueError as e:
+        raise SystemExit(str(e))
 
 
 # --------------------------------------------------------------------------- #
@@ -202,48 +210,79 @@ def items_for_section(section, levels):
                 yield level, section.all(libtype=level)
 
 
-def run(plex, args):
+def select_sections(plex, libraries):
     sections = [s for s in plex.library.sections() if s.type in ("movie", "show")]
-    if args.libraries:
-        wanted = {n.lower() for n in args.libraries}
+    if libraries:
+        wanted = {n.lower() for n in libraries}
         missing = wanted - {s.title.lower() for s in sections}
         if missing:
             log.warning("Libraries not found (or not movie/TV): %s", ", ".join(sorted(missing)))
         sections = [s for s in sections if s.title.lower() in wanted]
+    return sections
 
+
+def run(plex, args, on_event=None, should_stop=None):
+    """
+    Process the selected libraries.
+
+    on_event(event: dict) is called with progress updates:
+      {"type": "plan", "total": int, "libraries": [...]}
+      {"type": "item", "library", "level", "name", "thumb", "index", "total"}
+      {"type": "result", "library", "level", "name", "kind", "status", "error"}
+    should_stop() returning True stops the run after the current item.
+    Returns a dict of totals (ok, skipped, failed, processed, total, stopped).
+    """
+    emit = on_event or (lambda e: None)
+    stop = should_stop or (lambda: False)
+
+    sections = select_sections(plex, args.libraries)
     if not sections:
-        log.error("No movie or TV libraries to process.")
-        return 1
+        raise ValueError("No movie or TV libraries to process.")
 
-    totals = {"ok": 0, "skipped": 0, "failed": 0}
+    # Fetch everything first so we know the total for the progress bar.
+    plan = []
     for section in sections:
-        log.info("=== Library: %s (%s) ===", section.title, section.type)
+        log.info("Loading library: %s (%s)", section.title, section.type)
         for level, items in items_for_section(section, args.levels):
             log.info("%s: %d %ss", section.title, len(items), level)
-            for n, item in enumerate(items, 1):
-                name = describe(item)
-                for kind in args.artwork:
-                    try:
-                        status = reselect(item, kind, dry_run=args.dry_run, delay=args.delay)
-                    except (BadRequest, NotFound) as e:
-                        totals["failed"] += 1
-                        log.warning("[%s] %s: %s failed: %s", level, name, kind, e)
-                        continue
-                    except Exception as e:  # keep going on unexpected errors
-                        totals["failed"] += 1
-                        log.warning("[%s] %s: %s failed: %r", level, name, kind, e)
-                        continue
-                    if status == "none-available":
-                        totals["skipped"] += 1
-                    else:
-                        totals["ok"] += 1
-                    log.debug("[%s] %s: %s %s", level, name, kind, status)
-                if n % 100 == 0:
-                    log.info("%s: %d/%d %ss done", section.title, n, len(items), level)
+            plan.append((section.title, level, items))
+    total = sum(len(items) for _, _, items in plan)
+    emit({"type": "plan", "total": total,
+          "libraries": [{"library": lib, "level": lvl, "count": len(items)} for lib, lvl, items in plan]})
+
+    totals = {"ok": 0, "skipped": 0, "failed": 0, "processed": 0, "total": total, "stopped": False}
+    for library, level, items in plan:
+        for item in items:
+            if stop():
+                totals["stopped"] = True
+                log.warning("Stopped by request.")
+                return totals
+            name = describe(item)
+            emit({"type": "item", "library": library, "level": level, "name": name,
+                  "ratingKey": item.ratingKey, "index": totals["processed"] + 1, "total": total})
+            for kind in args.artwork:
+                error = None
+                try:
+                    status = reselect(item, kind, dry_run=args.dry_run, delay=args.delay)
+                except Exception as e:  # keep going on any per-item error
+                    status, error = "failed", str(e) or repr(e)
+                    log.warning("[%s] %s: %s failed: %s", level, name, kind, error)
+                if status == "failed":
+                    totals["failed"] += 1
+                elif status == "none-available":
+                    totals["skipped"] += 1
+                else:
+                    totals["ok"] += 1
+                log.debug("[%s] %s: %s %s", level, name, kind, status)
+                emit({"type": "result", "library": library, "level": level, "name": name,
+                      "kind": kind, "status": status, "error": error})
+            totals["processed"] += 1
+            if totals["processed"] % 100 == 0:
+                log.info("%d/%d items done", totals["processed"], total)
 
     log.info("Finished. fixed=%d skipped(no artwork)=%d failed=%d%s",
              totals["ok"], totals["skipped"], totals["failed"], " (dry run)" if args.dry_run else "")
-    return 0 if totals["failed"] == 0 else 2
+    return totals
 
 
 def main(argv=None):
@@ -269,7 +308,12 @@ def main(argv=None):
                 print(f"{s.title}\t{s.type}")
             return 0
 
-        return run(plex, args)
+        try:
+            totals = run(plex, args)
+        except ValueError as e:
+            log.error("%s", e)
+            return 1
+        return 0 if totals["failed"] == 0 else 2
     except Unauthorized:
         log.error("Plex rejected the token (401 Unauthorized). Check PLEX_TOKEN.")
         return 1

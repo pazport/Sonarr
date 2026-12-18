@@ -20,47 +20,57 @@ again afterwards, so later metadata refreshes keep working as before.
 - **Plex URL**, e.g. `http://192.168.1.10:32400`. Or leave it out and pick the
   server from your plex.tv account by name (`PLEX_SERVER`) or from a menu.
 
-## Build
+## Web UI (default)
 
 ```bash
 docker build -t plex-poster-fixer ./plex-poster-fixer
 ```
 
-## Run
-
-With a URL:
-
 ```bash
-docker run --rm -e PLEX_URL=http://192.168.1.10:32400 -e PLEX_TOKEN=xxxx plex-poster-fixer
+docker run -d --name plex-poster-fixer -p 8484:8484 -v ./config:/config plex-poster-fixer
 ```
 
-Choose the server from a menu (needs `-it`):
+Or use `docker compose up -d --build` with the included `docker-compose.yml`.
+
+Open `http://<docker-host>:8484` and:
+
+1. Paste your Plex token.
+2. Enter your Plex URL, **or** press **Find servers** and choose one from your account.
+3. Press **Load libraries** and tick the libraries to fix (none ticked = all).
+4. Choose posters and/or backgrounds and which item types (movies, shows, seasons, episodes).
+5. Tick **Dry run** for a first test, then press **Start fixing**.
+
+While it runs you see the movie or episode being fixed with its poster, a
+progress bar with time left, counts of fixed / no artwork / failed items, a
+live activity list, a list of failures with the Plex error, and the log.
+**Stop** finishes the current item and stops.
+
+Settings are saved in `/config/settings.json`, which includes your Plex token
+(file mode 600). The token is never sent back to the browser.
+
+The UI has no login by default, so keep it on your home network. To ask for
+a password, set `UI_PASSWORD` (any username works):
 
 ```bash
-docker run --rm -it -e PLEX_TOKEN=xxxx plex-poster-fixer
+docker run -d -p 8484:8484 -v ./config:/config -e UI_PASSWORD=change-me plex-poster-fixer
 ```
 
-Choose the server by name:
+`PLEX_URL`, `PLEX_TOKEN`, `PLEX_SERVER` and the other variables below pre-fill
+the form until you save settings in the UI.
+
+## Command line
+
+The command-line version is still included:
 
 ```bash
-docker run --rm -e PLEX_TOKEN=xxxx -e "PLEX_SERVER=My Plex Server" plex-poster-fixer
+docker run --rm --entrypoint python -e PLEX_URL=http://192.168.1.10:32400 -e PLEX_TOKEN=xxxx -e DRY_RUN=true plex-poster-fixer plex_poster_fixer.py
 ```
 
-Try it first without changing anything:
-
-```bash
-docker run --rm -e PLEX_URL=http://192.168.1.10:32400 -e PLEX_TOKEN=xxxx -e DRY_RUN=true plex-poster-fixer
-```
-
-Or edit `docker-compose.yml` and run:
-
-```bash
-docker compose up --build
-```
+To pick the server from a menu, leave out `PLEX_URL` and add `-it`.
 
 ## Options
 
-| Variable      | Flag               | Default                         | Description |
+| Variable      | CLI flag           | Default                         | Description |
 |---------------|--------------------|---------------------------------|-------------|
 | `PLEX_TOKEN`  | `--token`          | (required)                      | Plex token |
 | `PLEX_URL`    | `--url`            |                                 | Direct server URL |
@@ -74,7 +84,9 @@ docker compose up --build
 |               | `--list-servers`   |                                 | List the servers on your account and exit |
 |               | `--list-libraries` |                                 | List the libraries on the server and exit |
 
-Exit codes: `0` success, `1` configuration or connection error, `2` finished
+Web UI only: `WEB_PORT` (default `8484`), `CONFIG_DIR` (default `/config`), `UI_PASSWORD`.
+
+CLI exit codes: `0` success, `1` configuration or connection error, `2` finished
 but some items failed (see the warnings in the log).
 
 ## Notes
