@@ -291,7 +291,10 @@ def get_settings():
 @requires_auth
 def post_settings():
     settings = settings_from_request()
-    save_settings(settings)
+    try:
+        save_settings(settings)
+    except OSError as e:
+        return error(f"Could not save settings to {SETTINGS_FILE}: {e}", 500)
     return jsonify(public_settings(settings))
 
 
@@ -341,7 +344,10 @@ def start():
         return error("Choose at least one artwork type.")
     if not s["levels"]:
         return error("Choose at least one item type.")
-    save_settings(s)
+    try:
+        save_settings(s)
+    except OSError as e:
+        log.warning("Could not save settings to %s: %s", SETTINGS_FILE, e)
     try:
         job.start(s)
     except RuntimeError as e:

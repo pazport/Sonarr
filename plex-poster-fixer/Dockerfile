@@ -12,9 +12,7 @@ RUN pip install -r requirements.txt
 COPY plex_poster_fixer.py webapp.py ./
 COPY static ./static
 
-RUN useradd --create-home --uid 1000 fixer \
- && mkdir -p /config && chown fixer:fixer /config
-USER fixer
+RUN mkdir -p /config
 
 VOLUME /config
 EXPOSE 8484
